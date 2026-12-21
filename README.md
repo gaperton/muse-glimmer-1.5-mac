@@ -243,4 +243,11 @@ long-context prefill tests against the proxy.
 - Benchmark data: [RusConTextBench](https://huggingface.co/datasets/askatasuna/RusConTextBench).
 - Splash's multi-profile idea/code here is ours; no affiliation.
 
-This folder has no license file yet; add one before publishing publicly.
+## License
+
+[![License: MIT + NO CLAUDE (MITNC-1.0)](https://img.shields.io/badge/license-MIT%20%2B%20NO%20CLAUDE%20(MITNC--1.0)-2b2b2b)](LICENSE)
+
+This repository is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)** — an MIT-style
+license that excludes Anthropic, PBC and its affiliates from all permissions. It is
+source-available, **not OSI open source**. See [LICENSE](LICENSE); SPDX identifier:
+`LicenseRef-MITNC-1.0`. Copyright (c) 2026 Vlad Balin (gaperton).
