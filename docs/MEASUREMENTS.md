@@ -1,23 +1,29 @@
 # Measurements
 
-All numbers below were taken on the same machine: **M5 Max, 40-core GPU, 128 GB unified memory,
-macOS 27.3**. Splash 1.9.0, model `meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K` (15.69 GB),
+This is the measured performance of the Splash recipe in this repository: what Muse Glimmer
+1.5 30B actually delivers on one Apple Silicon machine, with side-by-side numbers for
+Gemma 4 31B via oMLX. Purpose: set realistic expectations for this setup and pin every number
+to one reproducible configuration.
+
+## Test setup
+
+All numbers were taken on one machine: **M5 Max, 40-core GPU, 128 GB unified memory, macOS
+27.3**. Splash 1.9.0, model `meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K` (15.69 GB),
 DFlash2 drafter `meta-models/Muse-Glimmer-1.5-30B-assistant`, vision enabled, 500K context
 (512,000 tokens), int8 KV cache. Splash reported ~20.2 GB actual memory in use.
 
-`decode` is Splash's `timings.predicted_per_second` (reasoning + answer tokens);
-`prefill` is `timings.prompt_per_second`; TTFT is the first streamed delta; wall is the client
-round trip. Unless noted, Instruct requests used low effort, temperature 0.3, top_p 0.95,
-top_k 64, with no hard thinking-token budget.
+`decode` is Splash's `timings.predicted_per_second` (reasoning + answer tokens); `prefill` is
+`timings.prompt_per_second`; TTFT is the first streamed delta; wall is the client round trip.
+Unless noted, Instruct requests used low effort, temperature 0.3, top_p 0.95, top_k 64, with
+no hard thinking-token budget.
 
 ## Translation / editing prompts (6 prompts)
 
 One EN->RU, one RU->EN, one EN->RU technical, three English editing prompts; `max_tokens=2048`.
 
 | Mode | Decode median (range) | Prefill median | TTFT median | Completion median | Reasoning median | Wall median |
-|---|---|---|---:|---:|---:|---:|---:|
+|---|---:|---:|---:|---:|---:|---:|
 | **Muse Instruct** | **168.9 tok/s** (96.1-208.1) | **704.8 tok/s** | 0.216 s | 230 | 150 | 1.52 s |
-| Muse Instruct, earlier run with 256-token budget | 152.4 tok/s (102.7-199.4) | ~700 | ~0.15 s | 203.5 | 127.5 | 1.19 s |
 | **Gemma 4 31B `:instruct` via oMLX** | 40.0 tok/s (31.4-54.8) | 249.5 tok/s | 0.422 s | 69 | 0 | 2.15 s |
 
 Instruct-to-Instruct: Muse is **4.2x raw decode**, **2.8x prefill**, but only **1.4x wall** on
@@ -47,9 +53,8 @@ temperature 0.3 / top_p 0.95 / top_k 64.
 For one-token Anaphora answers, Gemma is ~2.3x faster end-to-end because Muse spends ~154
 reasoning tokens per item; Muse's prefill is still ~1.7x faster and its accuracy on this subset
 was higher. Earlier oMLX `Muse-Glimmer-1.5-30B-oQ8e` on the full 500 items scored 481/500 =
-96.2% in 1917 s (3.83 s/item). A 50-item same-sweep comparison against Splash gives roughly
-**2.66x wall improvement** (72.1 s vs 1917/500*50 = 191.7 s) — caveat: oQ8e MLX vs Splash
-INT4-Q4_K, and the old run includes full-run average.
+96.2% in 1917 s (3.83 s/item) — a 50-item comparison against Splash gives roughly **2.66x wall
+improvement** (72.1 s vs 191.7 s); caveat: oQ8e MLX vs Splash INT4-Q4_K.
 
 ### Thinking-token distribution (50 items, no token budget)
 
@@ -67,26 +72,13 @@ On the earlier same-memory Splash instance (low effort, no budget, max_tokens sm
 | 11,208 | 11.69 s | 958 tok/s | 0.132 s |
 | 22,126 | 23.77 s | 933 tok/s | n/a |
 
-## Vendor / independent reference points
-
-- Splash 1.9.0 release: up to **142 tok/s** single-stream code generation on a 32-core M5 Max
-  (best of three 512-token coding replies, INT4 Q4_K GGUF).
-- Meta `muse-inference` on M5 Max: 55.6 tok/s at 128 input tokens and 45.8 tok/s at 128K input
-  (DFlash2), prefill ~1.4K tok/s at 128 input falling to 812 tok/s at 128K.
-- Independent M5 Pro 64 GB comparison with no drafter: llama.cpp Q4_K 18.2 tok/s vs MLX 4-bit
-  15.0 vs MLX 8-bit 9.8; with DFlash2, llama.cpp reached 23.45 tok/s at 512 context.
-- Our own earlier oMLX run (oQ8e + DFlash2 8-bit) on 514 Muse requests: median 56.9, max 92.1
-  tok/s.
-
-### Caveats
+## Caveats
 
 - These are **configuration comparisons** (different quants, engines, formats, prompt lengths),
   not a pure runtime or architecture benchmark.
-- `temperature` in the deep-dive prose runs was 0.3 for both models; in the first RusConText
-  harness Muse used temperature 0 and Gemma 0.3. That does not change decode-speed conclusions.
-- Machine on battery with Low Power Mode enabled is ~3-4x slower: at 17:15 on 2026-12-20 the
-  same Splash server went from 84-208 tok/s to 17-35 tok/s, with thermal state `nominal`, memory
-  pressure `normal`, ANE active and tok/cycle ~4.4-4.8 (draft active). See `pmset -g batt` and
-  System Settings -> Battery -> Low Power Mode.
-- Splash releases weights after 600 s idle. The next request restores them (~7-8 s TTFT); this
-  is separate from steady-state speed.
+- Temperature was 0.3 for both models in the prose runs; the first RusConText harness used
+  temperature 0 for Muse and 0.3 for Gemma. That does not change decode-speed conclusions.
+- On battery with macOS Low Power Mode the machine is ~3-4x slower (84-208 -> 17-35 tok/s on
+  the same server); plug in AC before benchmarking.
+- Splash releases weights after 600 s idle; the next request pays ~7-8 s extra TTFT. This is
+  separate from steady-state speed.
