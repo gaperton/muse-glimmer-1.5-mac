@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """Expose one Splash Muse-Glimmer process as two virtual models (profiles).
 
-muse-glimmer-instruct : temperature 0.3, top_p 0.95, top_k 64, reasoning_effort=low
+muse-glimmer-instruct : temperature kept if sent, else 0.3; top_p 0.95; top_k 64.
+                        Reasoning is suppressed by default: reasoning_effort low
+                        (or an explicit positive effort when the client asks) and, for
+                        tool-free requests, thinking_token_budget=0. It is enabled only
+                        by an explicit positive reasoning_effort, enable_thinking=true,
+                        or thinking.type=enabled; explicit none/off/false/disabled always
+                        suppresses. Tool-bearing requests keep the budget unset, because
+                        a zero budget suppresses tool calls. (Muse Glimmer cannot turn
+                        thinking off; this is Splash's engine-level zero budget.)
 muse-glimmer-thinking : untouched request (Splash/Meta defaults: T=1.0, top_p=.95, top_k=64, effort=xhigh)
 
 Only the request body is rewritten; one Splash process holds the weights.
@@ -21,6 +29,7 @@ UPSTREAM_PORT = int(os.environ.get("MUSE_UPSTREAM_PORT", "8002"))
 UPSTREAM_MODEL = os.environ.get("MUSE_UPSTREAM_MODEL", "muse-glimmer")
 CONTEXT = int(os.environ.get("MUSE_CONTEXT", "512000"))
 INSTRUCT_TEMP = float(os.environ.get("MUSE_INSTRUCT_TEMPERATURE", "0.3"))
+INSTRUCT_THINKING_BUDGET = int(os.environ.get("MUSE_INSTRUCT_THINKING_BUDGET", "0"))
 
 INSTRUCT = "muse-glimmer-instruct"
 THINKING = "muse-glimmer-thinking"
@@ -60,15 +69,75 @@ def models_payload():
     data = [model_card(mid, now) for mid in MODEL_IDS]
     return {"object": "list", "data": data, "models": [{"name": m["id"], "description": "Splash profile", "release_date": ""} for m in data]}
 
+def _norm_effort(value):
+    if isinstance(value, str):
+        value = value.strip().lower()
+        return value or None
+    return None
+
+def _reasoning_choice(body):
+    """Return (explicit_enable, effort).
+
+    Reasoning is suppressed by default. It is enabled only by an explicit
+    positive effort (minimal/low/medium/high/xhigh/max), enable_thinking=true,
+    or thinking.type=enabled. Explicit none/off/false/disabled always wins.
+    When no effort is supplied, low is used.
+    """
+    ctk = body.get("chat_template_kwargs")
+    ctk = ctk if isinstance(ctk, dict) else {}
+    reasoning = body.get("reasoning")
+    reasoning = reasoning if isinstance(reasoning, dict) else {}
+    thinking = body.get("thinking")
+    thinking = thinking if isinstance(thinking, dict) else {}
+
+    efforts = [_norm_effort(body.get("reasoning_effort")),
+               _norm_effort(ctk.get("reasoning_effort")),
+               _norm_effort(reasoning.get("effort"))]
+    positives = [e for e in efforts if e in ("minimal", "low", "medium", "high", "xhigh", "max")]
+    negatives = [e for e in efforts if e in ("none", "off")]
+
+    enable_flags = []
+    for value in (body.get("enable_thinking"), ctk.get("enable_thinking")):
+        if value is True:
+            enable_flags.append(True)
+        elif value is False:
+            enable_flags.append(False)
+    if thinking.get("type") == "enabled":
+        enable_flags.append(True)
+    elif thinking.get("type") == "disabled":
+        enable_flags.append(False)
+
+    # Any explicit off/none (or an enable_thinking false) suppresses.
+    if negatives or any(flag is False for flag in enable_flags):
+        return False, "low"
+    if positives or any(flag is True for flag in enable_flags):
+        return True, (positives[0] if positives else "low")
+    # No explicit request to think -> suppress by default.
+    return False, "low"
+
 def rewrite_instruct_body(path, body):
-    # Sampling: force the profile values regardless of what the client sent.
-    body["temperature"] = INSTRUCT_TEMP
+    explicit_enable, effort = _reasoning_choice(body)
+    suppress = not explicit_enable
+    # Temperature: keep what the client sent (including 0); default only if absent.
+    if body.get("temperature") is None:
+        body["temperature"] = INSTRUCT_TEMP
     body["top_p"] = 0.95
     body["top_k"] = 64
     ctk = body.get("chat_template_kwargs")
     if isinstance(ctk, dict):
-        ctk["reasoning_effort"] = "low"
+        ctk["reasoning_effort"] = effort
         ctk.pop("enable_thinking", None)
+    body.pop("enable_thinking", None)
+    # Muse Glimmer always reasons; its template has no off switch. Splash's
+    # top-level thinking_token_budget is the engine-level cap (0 = no reasoning).
+    # A zero budget also suppresses tool calls, so tool-bearing requests keep the
+    # budget unset and reason briefly instead.
+    if body.get("tools"):
+        body.pop("thinking_token_budget", None)
+    elif suppress:
+        body["thinking_token_budget"] = INSTRUCT_THINKING_BUDGET
+    elif body.get("thinking_token_budget") == 0:
+        body.pop("thinking_token_budget", None)
 
     if path.startswith("/v1/messages"):
         # Anthropic Messages: adaptive thinking reasons at output_config.effort.
@@ -76,18 +145,18 @@ def rewrite_instruct_body(path, body):
         oc = body.get("output_config")
         if not isinstance(oc, dict):
             oc = {}
-        oc["effort"] = "low"
+        oc["effort"] = effort
         body["output_config"] = oc
     elif path.startswith("/v1/responses"):
         reasoning = body.get("reasoning")
         if not isinstance(reasoning, dict):
             reasoning = {}
-        reasoning["effort"] = "low"
+        reasoning["effort"] = effort
         body["reasoning"] = reasoning
         body.pop("reasoning_effort", None)
     else:
         # Chat Completions, Completions.
-        body["reasoning_effort"] = "low"
+        body["reasoning_effort"] = effort
     return body
 
 class Handler(BaseHTTPRequestHandler):
