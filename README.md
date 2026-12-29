@@ -10,6 +10,8 @@ around that limit: for `muse-glimmer-instruct` it forces `low` reasoning effort
 and a zero thinking budget by default, while `muse-glimmer-thinking` keeps the
 normal behavior.
 
+In the instruct mode, Muse Glimmer 1.5 30B is overall noticeably faster than Gemma 4 31B requests on the same machine — approximately **2–3 times faster** on short and medium-length responses.
+
 > This is an independent recipe, not an official Splash or Meta project.
 
 ## How to install
