@@ -47,7 +47,7 @@ Check the running stack with `./scripts/status.sh` and stop it with
 `./scripts/stop.sh`. Logs live in `~/.muse-glimmer-1.5-mac/logs/`. Use
 `./scripts/uninstall-service.sh` to remove the LaunchAgent permanently.
 
-Full options, troubleshooting and uninstall: [INSTALL.md](INSTALL.md).
+Installation details: [INSTALL.md](INSTALL.md).
 
 ## How it works
 
@@ -99,27 +99,6 @@ MUSE_IDLE_RELEASE=20m
 MUSE_MAX_CONTEXT=500K
 MUSE_PROXY_CONTEXT=512000
 ```
-
-## Benchmarks
-
-Measured on M5 Max 40-core / 128 GB (macOS 27.3), Splash 1.9.3, DFlash2, 500K
-context:
-
-- Translation/editing prompts: decode median **168.9 tok/s** (Instruct) / **86.1
-  tok/s** (Thinking).
-- RusConTextBench `coref_anaph`, 50 items, Instruct: **96.0%** accuracy at
-  **1.44 s/item**.
-
-Reproduce with the stdlib-only scripts in `bench/`. RusConTextBench is not
-bundled; see `data/README.md` and point the harness at the data:
-
-```sh
-RUSCONTEXT_DATA=/path/to/coref_anaph.jsonl python3 bench/harness_anaph_splash.py 50
-```
-
-Fuller tables, caveats and comparisons (oMLX, Gemma):
-[docs/MEASUREMENTS.md](docs/MEASUREMENTS.md). Note that older measurement tables
-predate the zero-budget Instruct default.
 
 ## Troubleshooting
 
