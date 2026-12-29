@@ -1,7 +1,7 @@
 # Muse Glimmer 1.5 on a Mac (Splash recipe)
 
 A reproducible local setup for **Muse-Glimmer-1.5-30B-INT4-Q4_K** on Apple Silicon with
-[Splash](https://github.com/incoai/splash) 1.9.0 (+ DFlash2) and a tiny OpenAI-compatible
+[Splash](https://github.com/incoai/splash) 1.9.3 (+ DFlash2) and a tiny OpenAI-compatible
 profile proxy.
 
 One Splash process loads the model **once** (~20 GB, vision enabled, 500K context) and a proxy
@@ -9,7 +9,7 @@ on `http://127.0.0.1:8001/v1` serves it under two model IDs:
 
 | Model ID | What it is |
 |---|---|
-| `muse-glimmer-instruct` | Translation/editing: the proxy forces `temperature=0.3`, `reasoning_effort=low` |
+| `muse-glimmer-instruct` | Editing/cleanup: reasoning suppressed by default (`thinking_token_budget: 0` for tool-free requests); temperature preserved if sent, else 0.3 |
 | `muse-glimmer-thinking` | Untouched requests -> Meta defaults (`temperature=1.0`, `reasoning_effort=xhigh`) |
 
 > This is an independent recipe, not an official Splash or Meta project.
@@ -25,10 +25,19 @@ on `http://127.0.0.1:8001/v1` serves it under two model IDs:
 
 ```sh
 cd ~/GitHub/muse-glimmer-1.5-mac
-./scripts/setup.sh    # installs Splash from incoai/tap if missing, then starts
+./scripts/install.sh    # checks host, installs/upgrades Splash, registers the LaunchAgent, starts, verifies
 ./scripts/status.sh
-./scripts/stop.sh
+./scripts/stop.sh       # boots out the LaunchAgent and stops the stack
 ```
+
+`install.sh` registers one per-user LaunchAgent (`com.gaperton.muse-glimmer`) that
+runs at login and keeps Splash + proxy alive (`KeepAlive`). Configuration lives in
+`.env` (created from `.env.example`); `MUSE_IDLE_RELEASE=20m` controls when Splash
+releases idle weights, and `MUSE_MODEL_INSTRUCT` / `MUSE_MODEL_THINKING` plus the
+`MUSE_INSTRUCT_*` parameters configure the proxy profiles.
+
+Full install/runbook and flags (`--check`, `--dry-run`, `--no-start`, `--no-service`): [INSTALL.md](INSTALL.md).
+`./scripts/setup.sh` remains as a compatibility alias for `install.sh`.
 
 First start downloads the model, DFlash2 draft and vision projector and can take several minutes.
 
@@ -40,10 +49,12 @@ For any OpenAI-compatible client (including Hermes as a custom provider):
 - **API key:** not required; use any dummy string if the client insists on one
 - **Models:** `muse-glimmer-instruct` / `muse-glimmer-thinking`
 
-The model **cannot fully disable thinking** — there is no native no-thinking checkpoint;
-"instruct" here means low reasoning effort and lower temperature. Ports, context size and
-other settings are environment variables (`MUSE_PORT`, `MUSE_INTERNAL_PORT`,
-`MUSE_MAX_CONTEXT`, ...) defined at the top of `scripts/start.sh`.
+The model itself **cannot disable thinking** — there is no native no-thinking checkpoint.
+`muse-glimmer-instruct` therefore uses Splash's engine-level `thinking_token_budget: 0`
+for tool-free requests (with `reasoning_effort` low by default), which gives a
+non-reasoning answer; requests with `tools` keep the budget unset so tool calls still
+work. Ports, context size and other settings are environment variables (`MUSE_PORT`,
+`MUSE_INTERNAL_PORT`, `MUSE_MAX_CONTEXT`, ...) defined at the top of `scripts/start.sh`.
 
 ## How it works
 
@@ -60,7 +71,7 @@ temperature 1.0 / top_p 0.95 / top_k 64 and warns that greedy sampling loops.
 
 ## Benchmarks
 
-Measured on M5 Max 40-core / 128 GB (macOS 27.3), Splash 1.9.0, DFlash2, 500K context:
+Measured on M5 Max 40-core / 128 GB (macOS 27.3), Splash 1.9.3, DFlash2, 500K context:
 
 - Translation/editing prompts: decode median **168.9 tok/s** (Instruct) / **86.1 tok/s**
   (Thinking).
@@ -87,7 +98,7 @@ Fuller tables, caveats and comparisons (oMLX, Gemma): [docs/MEASUREMENTS.md](doc
 
 - Model: [Meta Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)
   (Apache 2.0; includes Meta's assistant drafter for DFlash2).
-- Engine: [Splash 1.9.0](https://github.com/incoai/splash) by Inco AI (Apache 2.0).
+- Engine: [Splash 1.9.3](https://github.com/incoai/splash) by Inco AI (Apache 2.0).
 - Benchmark data: [RusConTextBench](https://huggingface.co/datasets/askatasuna/RusConTextBench).
 
 Licensed under the **MIT + NO CLAUDE License (MITNC-1.0)** — an MIT-style license that excludes

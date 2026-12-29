@@ -12,6 +12,10 @@ muse-glimmer-instruct : temperature kept if sent, else 0.3; top_p 0.95; top_k 64
                         thinking off; this is Splash's engine-level zero budget.)
 muse-glimmer-thinking : untouched request (Splash/Meta defaults: T=1.0, top_p=.95, top_k=64, effort=xhigh)
 
+Every value is configurable from .env: MUSE_MODEL_INSTRUCT, MUSE_MODEL_THINKING,
+MUSE_INSTRUCT_TEMPERATURE, MUSE_INSTRUCT_TOP_P, MUSE_INSTRUCT_TOP_K,
+MUSE_INSTRUCT_REASONING_EFFORT and MUSE_INSTRUCT_THINKING_BUDGET.
+
 Only the request body is rewritten; one Splash process holds the weights.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,10 +33,18 @@ UPSTREAM_PORT = int(os.environ.get("MUSE_UPSTREAM_PORT", "8002"))
 UPSTREAM_MODEL = os.environ.get("MUSE_UPSTREAM_MODEL", "muse-glimmer")
 CONTEXT = int(os.environ.get("MUSE_CONTEXT", "512000"))
 INSTRUCT_TEMP = float(os.environ.get("MUSE_INSTRUCT_TEMPERATURE", "0.3"))
+INSTRUCT_TOP_P = float(os.environ.get("MUSE_INSTRUCT_TOP_P", "0.95"))
+INSTRUCT_TOP_K = int(os.environ.get("MUSE_INSTRUCT_TOP_K", "64"))
 INSTRUCT_THINKING_BUDGET = int(os.environ.get("MUSE_INSTRUCT_THINKING_BUDGET", "0"))
+INSTRUCT_DEFAULT_EFFORT = os.environ.get("MUSE_INSTRUCT_REASONING_EFFORT", "low").strip().lower()
+VALID_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
+if INSTRUCT_DEFAULT_EFFORT not in VALID_EFFORTS:
+    raise SystemExit(
+        "MUSE_INSTRUCT_REASONING_EFFORT must be one of: " + ", ".join(VALID_EFFORTS)
+    )
 
-INSTRUCT = "muse-glimmer-instruct"
-THINKING = "muse-glimmer-thinking"
+INSTRUCT = (os.environ.get("MUSE_MODEL_INSTRUCT") or "muse-glimmer-instruct").strip()
+THINKING = (os.environ.get("MUSE_MODEL_THINKING") or "muse-glimmer-thinking").strip()
 MODEL_IDS = (INSTRUCT, THINKING)
 
 HOP_BY_HOP = {
@@ -53,11 +65,11 @@ def model_card(model_id, now):
         "input_modalities": ["text", "image", "video"],
         "reasoning": {
             "thinks": True,
-            "efforts": ["low"] if is_instruct else ["low", "medium", "high", "xhigh"],
-            "default": "low" if is_instruct else "xhigh",
+            "efforts": list(VALID_EFFORTS) if is_instruct else ["low", "medium", "high", "xhigh"],
+            "default": INSTRUCT_DEFAULT_EFFORT if is_instruct else "xhigh",
         },
         "sampling": (
-            {"temperature": INSTRUCT_TEMP, "top_p": 0.95, "top_k": 64}
+            {"temperature": INSTRUCT_TEMP, "top_p": INSTRUCT_TOP_P, "top_k": INSTRUCT_TOP_K}
             if is_instruct
             else {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
         ),
@@ -93,7 +105,7 @@ def _reasoning_choice(body):
     efforts = [_norm_effort(body.get("reasoning_effort")),
                _norm_effort(ctk.get("reasoning_effort")),
                _norm_effort(reasoning.get("effort"))]
-    positives = [e for e in efforts if e in ("minimal", "low", "medium", "high", "xhigh", "max")]
+    positives = [e for e in efforts if e in VALID_EFFORTS]
     negatives = [e for e in efforts if e in ("none", "off")]
 
     enable_flags = []
@@ -109,11 +121,11 @@ def _reasoning_choice(body):
 
     # Any explicit off/none (or an enable_thinking false) suppresses.
     if negatives or any(flag is False for flag in enable_flags):
-        return False, "low"
+        return False, INSTRUCT_DEFAULT_EFFORT
     if positives or any(flag is True for flag in enable_flags):
-        return True, (positives[0] if positives else "low")
+        return True, (positives[0] if positives else INSTRUCT_DEFAULT_EFFORT)
     # No explicit request to think -> suppress by default.
-    return False, "low"
+    return False, INSTRUCT_DEFAULT_EFFORT
 
 def rewrite_instruct_body(path, body):
     explicit_enable, effort = _reasoning_choice(body)
@@ -121,8 +133,8 @@ def rewrite_instruct_body(path, body):
     # Temperature: keep what the client sent (including 0); default only if absent.
     if body.get("temperature") is None:
         body["temperature"] = INSTRUCT_TEMP
-    body["top_p"] = 0.95
-    body["top_k"] = 64
+    body["top_p"] = INSTRUCT_TOP_P
+    body["top_k"] = INSTRUCT_TOP_K
     ctk = body.get("chat_template_kwargs")
     if isinstance(ctk, dict):
         ctk["reasoning_effort"] = effort

@@ -3,13 +3,22 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -f "$ROOT/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$ROOT/.env"
+  set +a
+fi
 SPLASH_BIN="${SPLASH_BIN:-$(command -v splash || true)}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 PORT_PUBLIC="${MUSE_PORT:-8001}"
 PORT_INTERNAL="${MUSE_INTERNAL_PORT:-8002}"
 MODEL="${MUSE_SPLASH_MODEL:-meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K}"
 SERVED_NAME="${MUSE_SPLASH_NAME:-muse-glimmer}"
+MODEL_INSTRUCT="${MUSE_MODEL_INSTRUCT:-muse-glimmer-instruct}"
+MODEL_THINKING="${MUSE_MODEL_THINKING:-muse-glimmer-thinking}"
 MAX_CONTEXT="${MUSE_MAX_CONTEXT:-500K}"
+IDLE_RELEASE="${MUSE_IDLE_RELEASE:-20m}"
 PROXY_CONTEXT="${MUSE_PROXY_CONTEXT:-512000}"
 STATE_DIR="${MUSE_STATE_DIR:-$HOME/.muse-glimmer-1.5-mac}"
 LOG_DIR="$STATE_DIR/logs"
@@ -58,7 +67,8 @@ else
     --host 127.0.0.1 \
     --served-model-name "$SERVED_NAME" \
     --no-webui \
-    --max-context "$MAX_CONTEXT" >/dev/null
+    --max-context "$MAX_CONTEXT" \
+    --idle-release "$IDLE_RELEASE" >/dev/null
   if ! wait_http "http://127.0.0.1:${PORT_INTERNAL}/ready" 2400; then
     echo "ERROR: Splash did not become ready. Last log lines:" >&2
     tail -40 "$LOG_DIR/splash.log" >&2 || true
@@ -91,7 +101,7 @@ fi
 echo
 echo "Ready:"
 echo "  API:    http://127.0.0.1:${PORT_PUBLIC}/v1"
-echo "  Models: muse-glimmer-instruct, muse-glimmer-thinking"
+echo "  Models: ${MODEL_INSTRUCT}, ${MODEL_THINKING}"
 echo "  Splash: http://127.0.0.1:${PORT_INTERNAL} (internal single-model upstream)"
 echo "  Logs:   $LOG_DIR/{splash,proxy}.log"
 echo "  Stop:   $ROOT/scripts/stop.sh"
